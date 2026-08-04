@@ -27,18 +27,18 @@
                             "clientAddress": {
                                 "device": "Wallbox",
                                 "entity": [
-                                    0
+                                    1
                                 ],
-                                "feature": 0
+                                "feature": 2
                             },
                             "serverAddress": {
                                 "device": "TestDeviceAddress",
                                 "entity": [
-                                    0
+                                    1
                                 ],
-                                "feature": 0
+                                "feature": 1
                             },
-                            "serverFeatureType": "NodeManagement"
+                            "serverFeatureType": "DeviceDiagnosis"
                         }
                     }
                 }
