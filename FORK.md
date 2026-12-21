@@ -1,0 +1,21 @@
+# SukramJ/spine-go — fork notes
+
+This fork exists only to pin a fix for
+[go-eebus2mqtt](https://github.com/SukramJ/go-eebus2mqtt) until upstream
+carries an equivalent. It is not a development fork; report issues upstream
+at [enbility/spine-go](https://github.com/enbility/spine-go).
+
+Branch `eebus2mqtt` = upstream tag `v0.8.0` plus these commits by
+andig, cherry-picked with `-x` from andig/spine-go (the tree evcc builds
+with, see evcc's `go.mod`):
+
+| Upstream fork commit | Subject |
+| --- | --- |
+| 668005b | fix: defer subscription and binding requests received before discovery (enbility/spine-go#98) |
+| f9663e2 | chore: drop dead nil check, dedupe test helpers, cover the deferred limit |
+| e23ab85 | refactor: gate the deferral in ProcessCmd instead of a Message flag |
+| 3757d61 | test: cover binding deferral, align the early fixture with the issue trace |
+| cf9c890 | fix(spine): keep unchanged features on repeated detailed discovery |
+
+Tags: `v0.8.0-sukramj.N`. The module path stays `github.com/enbility/spine-go`;
+consumers use a `replace` directive. License: MIT, unchanged (see LICENSE).
