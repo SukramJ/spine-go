@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sync"
 
 	"github.com/enbility/ship-go/logging"
 	"github.com/enbility/spine-go/api"
@@ -12,6 +13,11 @@ import (
 
 type BindingManager struct {
 	localDevice api.DeviceLocalInterface
+
+	// held from reading the entries to storing the changed ones, so that
+	// concurrent changes don't overwrite each other; not held while events are
+	// published, as their handlers may add and remove entries
+	mux sync.Mutex
 }
 
 func NewBindingManager(localDevice api.DeviceLocalInterface) *BindingManager {
@@ -26,6 +32,10 @@ func NewBindingManager(localDevice api.DeviceLocalInterface) *BindingManager {
 //
 // Note: The device values of both addresses may not be nil
 func (c *BindingManager) AddBinding(remoteDevice api.DeviceRemoteInterface, data model.BindingManagementRequestCallType) error {
+	c.mux.Lock()
+	unlock := sync.OnceFunc(c.mux.Unlock)
+	defer unlock()
+
 	// binding already exists, we're already in the desired state
 	// return success to indicate that the binding exists and simplify synchronization between local and remote device
 	if c.HasBinding(data.ClientAddress, data.ServerAddress) {
@@ -74,6 +84,7 @@ func (c *BindingManager) AddBinding(remoteDevice api.DeviceRemoteInterface, data
 	bindingData.BindingEntry = append(bindingData.BindingEntry, bindingEntry)
 
 	nodeMgmt.SetData(model.FunctionTypeNodeManagementBindingData, bindingData)
+	unlock()
 
 	payload := api.EventPayload{
 		Ski:          remoteDevice.Ski(),
@@ -94,6 +105,10 @@ func (c *BindingManager) AddBinding(remoteDevice api.DeviceRemoteInterface, data
 //
 // Note: The device values of both addresses may not be nil
 func (c *BindingManager) RemoveBinding(remoteDevice api.DeviceRemoteInterface, data model.BindingManagementDeleteCallType) error {
+	c.mux.Lock()
+	unlock := sync.OnceFunc(c.mux.Unlock)
+	defer unlock()
+
 	bindingData := c.bindingData()
 
 	newBindingData := &model.NodeManagementBindingDataType{
@@ -142,6 +157,7 @@ func (c *BindingManager) RemoveBinding(remoteDevice api.DeviceRemoteInterface, d
 	nodeMgmt := c.localDevice.NodeManagement()
 
 	nodeMgmt.SetData(model.FunctionTypeNodeManagementBindingData, newBindingData)
+	unlock()
 
 	for _, item := range deletedBindings {
 		// inform about every deleted binding
