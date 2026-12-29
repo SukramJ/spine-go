@@ -3,6 +3,7 @@ package spine
 import (
 	"fmt"
 	"reflect"
+	"sync"
 
 	"github.com/enbility/ship-go/logging"
 	"github.com/enbility/spine-go/api"
@@ -11,6 +12,11 @@ import (
 
 type SubscriptionManager struct {
 	localDevice api.DeviceLocalInterface
+
+	// held from reading the entries to storing the changed ones, so that
+	// concurrent changes don't overwrite each other; not held while events are
+	// published, as their handlers may add and remove entries
+	mux sync.Mutex
 }
 
 func NewSubscriptionManager(localDevice api.DeviceLocalInterface) *SubscriptionManager {
@@ -25,6 +31,10 @@ func NewSubscriptionManager(localDevice api.DeviceLocalInterface) *SubscriptionM
 //
 // Note: The device values of both addresses may not be nil
 func (c *SubscriptionManager) AddSubscription(remoteDevice api.DeviceRemoteInterface, data model.SubscriptionManagementRequestCallType) error {
+	c.mux.Lock()
+	unlock := sync.OnceFunc(c.mux.Unlock)
+	defer unlock()
+
 	// subscription already exists, we're already in the desired state
 	// return success to indicate that the subscription exists and simplify synchronization between local and remote device
 	if c.HasSubscription(data.ClientAddress, data.ServerAddress) {
@@ -57,6 +67,7 @@ func (c *SubscriptionManager) AddSubscription(remoteDevice api.DeviceRemoteInter
 	subscriptionData.SubscriptionEntry = append(subscriptionData.SubscriptionEntry, subscriptionEntry)
 
 	nodeMgmt.SetData(model.FunctionTypeNodeManagementSubscriptionData, subscriptionData)
+	unlock()
 
 	payload := api.EventPayload{
 		Ski:          remoteDevice.Ski(),
@@ -77,6 +88,10 @@ func (c *SubscriptionManager) AddSubscription(remoteDevice api.DeviceRemoteInter
 //
 // Note: The device values of both addresses may not be nil
 func (c *SubscriptionManager) RemoveSubscription(remoteDevice api.DeviceRemoteInterface, data model.SubscriptionManagementDeleteCallType) error {
+	c.mux.Lock()
+	unlock := sync.OnceFunc(c.mux.Unlock)
+	defer unlock()
+
 	subscriptionData := c.subscriptionData()
 
 	newSubscriptionData := &model.NodeManagementSubscriptionDataType{
@@ -125,6 +140,7 @@ func (c *SubscriptionManager) RemoveSubscription(remoteDevice api.DeviceRemoteIn
 	nodeMgmt := c.localDevice.NodeManagement()
 
 	nodeMgmt.SetData(model.FunctionTypeNodeManagementSubscriptionData, newSubscriptionData)
+	unlock()
 
 	// inform about every deleted subscription
 	for _, item := range deletedSubscriptions {
