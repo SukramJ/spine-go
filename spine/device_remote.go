@@ -223,6 +223,10 @@ func (d *DeviceRemote) AddEntityAndFeatures(
 
 		entity := d.Entity(entityAddress)
 		if entity == nil {
+			// an entity without a type can't be used, the remaining content still can
+			if ei.Description.EntityType == nil {
+				continue
+			}
 			entity = d.addNewEntity(*ei.Description.EntityType, entityAddress)
 			rEntites = append(rEntites, entity)
 		}
@@ -245,6 +249,9 @@ func (d *DeviceRemote) AddEntityAndFeatures(
 		entity.RemoveAllFeatures()
 
 		for _, fi := range data.FeatureInformation {
+			if fi.Description == nil || fi.Description.FeatureAddress == nil {
+				continue
+			}
 			if reflect.DeepEqual(fi.Description.FeatureAddress.Entity, entityAddress) {
 				if f, ok := unmarshalFeature(entity, fi); ok {
 					if old := matchingFeature(existing, f); old != nil {
@@ -298,7 +305,10 @@ func unmarshalFeature(entity api.EntityRemoteInterface,
 
 	fid := featureData.Description
 
-	if fid == nil {
+	// a feature without address, type or role can't be used and is ignored, the
+	// remaining content of the message still counts
+	if fid == nil || fid.FeatureAddress == nil || fid.FeatureAddress.Feature == nil ||
+		fid.FeatureType == nil || fid.Role == nil {
 		return nil, false
 	}
 

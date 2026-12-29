@@ -371,8 +371,10 @@ func (r *DeviceLocal) ProcessCmd(datagram model.DatagramType, remoteDevice api.D
 				cmdClassifier)
 			
 			// Send proper error response to remote device
-			validationError := model.NewErrorType(model.ErrorNumberTypeCommandRejected, errorMsg)
-			_ = remoteDevice.Sender().ResultError(&datagram.Header, destAddr, validationError)
+			if errorResultAllowed(cmdClassifier) {
+				validationError := model.NewErrorType(model.ErrorNumberTypeCommandRejected, errorMsg)
+				_ = remoteDevice.Sender().ResultError(&datagram.Header, destAddr, validationError)
+			}
 			
 			return fmt.Errorf("cmd function validation failed: %w", err)
 		}
@@ -455,8 +457,7 @@ func (r *DeviceLocal) ProcessCmd(datagram model.DatagramType, remoteDevice api.D
 	if err != nil {
 		// TODO: add error description in a useful format
 
-		// Don't send error responses for incoming resulterror messages
-		if message.CmdClassifier != model.CmdClassifierTypeResult {
+		if errorResultAllowed(&message.CmdClassifier) {
 			_ = remoteFeature.Device().Sender().ResultError(message.RequestHeader, localFeature.Address(), err)
 		}
 
@@ -484,6 +485,14 @@ func (r *DeviceLocal) ProcessCmd(datagram model.DatagramType, remoteDevice api.D
 	}
 
 	return nil
+}
+
+// errorResultAllowed reports whether the content of a message may be answered
+// with an error result. For a reply only its transmission is acknowledged, and a
+// result is never answered (SPINE protocol specification 5.2.4).
+func errorResultAllowed(classifier *model.CmdClassifierType) bool {
+	return classifier == nil ||
+		*classifier != model.CmdClassifierTypeReply && *classifier != model.CmdClassifierTypeResult
 }
 
 func (r *DeviceLocal) NodeManagement() api.NodeManagementInterface {
