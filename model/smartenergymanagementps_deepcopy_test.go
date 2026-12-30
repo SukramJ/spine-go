@@ -126,7 +126,8 @@ func makeFullTimeSlot(slotNum PowerTimeSlotNumberType, boolFlag bool) SmartEnerg
 		Schedule: &PowerTimeSlotScheduleDataType{
 			SlotNumber: util.Ptr(slotNum),
 			TimePeriod: &TimePeriodType{
-				StartTime: util.Ptr(AbsoluteOrRelativeTimeType("PT0S")),
+				// the end of a period that has started is kept as a point in time
+				StartTime: util.Ptr(AbsoluteOrRelativeTimeType("PT5M")),
 				EndTime:   util.Ptr(AbsoluteOrRelativeTimeType("PT20M")),
 			},
 			DefaultDuration:     util.Ptr(DurationType("PT20M")),
@@ -438,7 +439,7 @@ func TestDeepCopy_AllFields(t *testing.T) {
 		origSlot := &original.Alternatives[0].PowerSequence[0].PowerTimeSlot[0]
 		assert.Equal(t, PowerTimeSlotNumberType(1), *origSlot.Schedule.SlotNumber,
 			"SlotNumber: copy mutation must not affect original")
-		assert.Equal(t, AbsoluteOrRelativeTimeType("PT0S"), *origSlot.Schedule.TimePeriod.StartTime,
+		assert.Equal(t, AbsoluteOrRelativeTimeType("PT5M"), *origSlot.Schedule.TimePeriod.StartTime,
 			"TimePeriod.StartTime: copy mutation must not affect original")
 		assert.Equal(t, AbsoluteOrRelativeTimeType("PT20M"), *origSlot.Schedule.TimePeriod.EndTime,
 			"TimePeriod.EndTime: copy mutation must not affect original")
