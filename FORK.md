@@ -31,6 +31,7 @@ and these of our own:
 | times with an offset (`+01:00`) are read, for `DateType` and `TimeType` as well | they were an error, or the offset was dropped; the specification asks for UTC, a reader can be tolerant |
 | `TimePeriodType.GetDuration` accepts a `startTime` that is not in the future; a relative `endTime` beside it is kept as a point in time | the period could not be read, and its remaining time did not run. A period that starts later is still an error |
 | a duration beyond `time.Duration` is an error | it was read as some other duration |
+| entity 0 and its NodeManagement feature stay known whatever a discovery message lists; `UseCases` returns nil without them | `UseCases` panicked |
 | the content of a `reply` is not answered with an error result | only the transmission of a reply is acknowledged (SPINE protocol specification V1.3.0, 5.2.4) |
 
 Tags: `v0.8.0-sukramj.N`. The module path stays `github.com/enbility/spine-go`;

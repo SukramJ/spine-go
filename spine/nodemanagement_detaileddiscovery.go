@@ -288,6 +288,10 @@ func (r *NodeManagement) processNotifyDetailedDiscoveryData(message *api.Message
 				}
 
 				entityAddress := ei.Description.EntityAddress.Entity
+				// the entity of NodeManagement exists as long as the connection
+				if slices.Equal(entityAddress, DeviceInformationAddressEntity) {
+					continue
+				}
 				removedEntity := remoteDevice.RemoveEntityByAddress(entityAddress)
 
 				// only continue if the entity existed
