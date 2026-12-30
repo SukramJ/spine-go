@@ -422,6 +422,11 @@ func (r *DeviceLocal) ProcessCmd(datagram model.DatagramType, remoteDevice api.D
 
 	// check if this is a write with an existing binding and if write is allowed on this feature
 	if message.CmdClassifier == model.CmdClassifierTypeWrite {
+		// approvals and the result refer to the counter, so there is nothing to answer without it
+		if message.RequestHeader.MsgCounter == nil {
+			return errors.New("write denied due to missing msgCounter")
+		}
+
 		cmdData, err := cmd.Data()
 		if err != nil || cmdData.Function == nil {
 			err := model.NewErrorType(model.ErrorNumberTypeCommandNotSupported, "no function found for cmd data")

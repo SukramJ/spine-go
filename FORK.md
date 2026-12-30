@@ -23,6 +23,7 @@ and these of our own:
 | --- | --- |
 | a detailed discovery entry without address, type or role is ignored | it panicked (`unmarshalFeature`); over SHIP that closes the connection |
 | subscriptions and bindings are changed under a lock | two concurrent requests, one of each side, overwrote each other: an acknowledged entry was lost |
+| a write without `msgCounter` is refused, `ApproveOrDenyWrite` ignores a message without one | the approval of such a write panicked on a goroutine nobody recovers; there is no result, as it could not refer to the write |
 | the content of a `reply` is not answered with an error result | only the transmission of a reply is acknowledged (SPINE protocol specification V1.3.0, 5.2.4) |
 
 Tags: `v0.8.0-sukramj.N`. The module path stays `github.com/enbility/spine-go`;
