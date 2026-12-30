@@ -32,6 +32,10 @@ func NewBindingManager(localDevice api.DeviceLocalInterface) *BindingManager {
 //
 // Note: The device values of both addresses may not be nil
 func (c *BindingManager) AddBinding(remoteDevice api.DeviceRemoteInterface, data model.BindingManagementRequestCallType) error {
+	if err := checkDevices(c.localDevice, remoteDevice, data.ClientAddress, data.ServerAddress); err != nil {
+		return err
+	}
+
 	c.mux.Lock()
 	unlock := sync.OnceFunc(c.mux.Unlock)
 	defer unlock()
@@ -152,6 +156,11 @@ func (c *BindingManager) RemoveBinding(remoteDevice api.DeviceRemoteInterface, d
 	// return success to indicate that the binding doesn't exist and simplify synchronization between local and remote device
 	if len(deletedBindings) == 0 {
 		return nil
+	}
+
+	// a device may only remove its own entries
+	if err := checkDevices(c.localDevice, remoteDevice, data.ClientAddress, data.ServerAddress); err != nil {
+		return err
 	}
 
 	nodeMgmt := c.localDevice.NodeManagement()

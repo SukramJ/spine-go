@@ -31,6 +31,10 @@ func NewSubscriptionManager(localDevice api.DeviceLocalInterface) *SubscriptionM
 //
 // Note: The device values of both addresses may not be nil
 func (c *SubscriptionManager) AddSubscription(remoteDevice api.DeviceRemoteInterface, data model.SubscriptionManagementRequestCallType) error {
+	if err := checkDevices(c.localDevice, remoteDevice, data.ClientAddress, data.ServerAddress); err != nil {
+		return err
+	}
+
 	c.mux.Lock()
 	unlock := sync.OnceFunc(c.mux.Unlock)
 	defer unlock()
@@ -135,6 +139,11 @@ func (c *SubscriptionManager) RemoveSubscription(remoteDevice api.DeviceRemoteIn
 	// return success to indicate that the subscription doesn't exist and simplify synchronization between local and remote device
 	if len(deletedSubscriptions) == 0 {
 		return nil
+	}
+
+	// a device may only remove its own entries
+	if err := checkDevices(c.localDevice, remoteDevice, data.ClientAddress, data.ServerAddress); err != nil {
+		return err
 	}
 
 	nodeMgmt := c.localDevice.NodeManagement()

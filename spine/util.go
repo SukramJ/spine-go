@@ -37,6 +37,32 @@ func isMatchingClientOrServerByDeviceAndEntity(
 	return false
 }
 
+// check that one address is of the local device and the other one of the given
+// remote device, as only that one may change an entry
+//
+// remoteDevice is nil if the local side removes an entry of a device which is
+// not connected
+func checkDevices(
+	localDevice api.DeviceLocalInterface,
+	remoteDevice api.DeviceRemoteInterface,
+	clientAddress, serverAddress *model.FeatureAddressType) error {
+	if clientAddress == nil || serverAddress == nil ||
+		clientAddress.Device == nil || serverAddress.Device == nil {
+		return errors.New("clientAddress and serverAddress must not be nil")
+	}
+	if remoteDevice == nil {
+		return nil
+	}
+
+	local, remote := localDevice.Address(), remoteDevice.Address()
+	if reflect.DeepEqual(clientAddress.Device, local) && reflect.DeepEqual(serverAddress.Device, remote) ||
+		reflect.DeepEqual(serverAddress.Device, local) && reflect.DeepEqual(clientAddress.Device, remote) {
+		return nil
+	}
+
+	return errors.New("invalid addresses")
+}
+
 // return details for a given remoteDevice of a client and server address
 //
 // Note: when the feature address and/or entity address is not given,

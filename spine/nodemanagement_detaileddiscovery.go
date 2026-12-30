@@ -61,7 +61,9 @@ func (r *NodeManagement) processReplyDetailedDiscoveryData(message *api.Message,
 		return errors.New("nodemanagement.replyDetailedDiscoveryData: invalid DeviceInformation.Description")
 	}
 
-	remoteDevice.UpdateDevice(deviceDescription)
+	if err := r.updateRemoteDevice(remoteDevice, deviceDescription); err != nil {
+		return err
+	}
 	// add all entities from the dataset
 	entities, err := remoteDevice.AddEntityAndFeatures(true, data, nil)
 	if err != nil {
@@ -94,6 +96,36 @@ func (r *NodeManagement) processReplyDetailedDiscoveryData(message *api.Message,
 		}
 		r.Device().Events().Publish(payload)
 	}
+
+	return nil
+}
+
+// Store the description of a remote device if its address can be used.
+//
+// Bindings, subscriptions and notifications name a device by its address only, so
+// one address belongs to one connected device and does not change while it is
+// connected.
+func (r *NodeManagement) updateRemoteDevice(remoteDevice api.DeviceRemoteInterface, description *model.NetworkManagementDeviceDescriptionDataType) error {
+	r.deviceAddressMux.Lock()
+	defer r.deviceAddressMux.Unlock()
+
+	if description.DeviceAddress != nil && description.DeviceAddress.Device != nil {
+		address := *description.DeviceAddress.Device
+
+		if known := remoteDevice.Address(); known != nil && *known != address {
+			return errors.New("nodemanagement.replyDetailedDiscoveryData: device address changed")
+		}
+		if local := r.Device().Address(); local != nil && *local == address {
+			return errors.New("nodemanagement.replyDetailedDiscoveryData: device address of the local device")
+		}
+		for _, other := range r.Device().RemoteDevices() {
+			if other.Ski() != remoteDevice.Ski() && other.Address() != nil && *other.Address() == address {
+				return errors.New("nodemanagement.replyDetailedDiscoveryData: device address already in use")
+			}
+		}
+	}
+
+	remoteDevice.UpdateDevice(description)
 
 	return nil
 }

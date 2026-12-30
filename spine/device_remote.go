@@ -236,7 +236,10 @@ func (d *DeviceRemote) AddEntityAndFeatures(
 
 		// make sure the device address is set, which is not on entity 0 on startup !
 		if entity.Address().Device == nil || len(*entity.Address().Device) == 0 {
-			if data.DeviceInformation != nil &&
+			if address := d.Address(); address != nil {
+				entity.UpdateDeviceAddress(*address)
+			} else if initialData && // a notify does not tell the address of a device not discovered yet
+				data.DeviceInformation != nil &&
 				data.DeviceInformation.Description != nil &&
 				data.DeviceInformation.Description.DeviceAddress != nil &&
 				data.DeviceInformation.Description.DeviceAddress.Device != nil {
