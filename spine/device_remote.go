@@ -180,6 +180,9 @@ func (d *DeviceRemote) UseCases() []model.UseCaseInformationDataType {
 	entity := d.Entity(DeviceInformationAddressEntity)
 
 	nodemgmt := d.FeatureByEntityTypeAndRole(entity, model.FeatureTypeTypeNodeManagement, model.RoleTypeSpecial)
+	if nodemgmt == nil {
+		return nil
+	}
 
 	data, ok := nodemgmt.DataCopy(model.FunctionTypeNodeManagementUseCaseData).(*model.NodeManagementUseCaseDataType)
 	if ok && data != nil {
@@ -233,7 +236,10 @@ func (d *DeviceRemote) AddEntityAndFeatures(
 
 		// make sure the device address is set, which is not on entity 0 on startup !
 		if entity.Address().Device == nil || len(*entity.Address().Device) == 0 {
-			if data.DeviceInformation != nil &&
+			if address := d.Address(); address != nil {
+				entity.UpdateDeviceAddress(*address)
+			} else if initialData && // a notify does not tell the address of a device not discovered yet
+				data.DeviceInformation != nil &&
 				data.DeviceInformation.Description != nil &&
 				data.DeviceInformation.Description.DeviceAddress != nil &&
 				data.DeviceInformation.Description.DeviceAddress.Device != nil {
@@ -264,9 +270,39 @@ func (d *DeviceRemote) AddEntityAndFeatures(
 				}
 			}
 		}
+
+		if reflect.DeepEqual(entityAddress, DeviceInformationAddressEntity) {
+			keepNodeManagement(entity, existing)
+		}
 	}
 
 	return rEntites, nil
+}
+
+// NodeManagement carries the communication with the device, so it stays known
+// if a discovery message does not list it. It comes first, so that it is also
+// found if another feature is listed with its address.
+func keepNodeManagement(entity api.EntityRemoteInterface, existing []api.FeatureRemoteInterface) {
+	if entity.FeatureOfTypeAndRole(model.FeatureTypeTypeNodeManagement, model.RoleTypeSpecial) != nil {
+		return
+	}
+
+	for _, f := range existing {
+		if f.Type() != model.FeatureTypeTypeNodeManagement || f.Role() != model.RoleTypeSpecial {
+			continue
+		}
+		// the one created on connecting does not know the device address yet
+		if f.Address().Device == nil {
+			f.Address().Device = entity.Address().Device
+		}
+		listed := entity.Features()
+		entity.RemoveAllFeatures()
+		entity.AddFeature(f)
+		for _, other := range listed {
+			entity.AddFeature(other)
+		}
+		return
+	}
 }
 
 // check if the provided entity information is correct

@@ -34,8 +34,15 @@ func NewTimePeriodTypeWithRelativeEndTime(duration time.Duration) *TimePeriodTyp
 type tempTimePeriodType TimePeriodType
 
 func setTimePeriodTypeEndTime(t *tempTimePeriodType) {
-	if t.StartTime != nil || t.EndTime == nil {
+	if t.EndTime == nil {
 		return
+	}
+
+	// a relative start in the future is not resolved, so its end isn't either
+	if t.StartTime != nil {
+		if start, err := t.StartTime.GetTimeDuration(); err == nil && start > 0 {
+			return
+		}
 	}
 
 	duration, err := t.EndTime.GetTimeDuration()
@@ -48,8 +55,14 @@ func setTimePeriodTypeEndTime(t *tempTimePeriodType) {
 }
 
 func getTimePeriodTypeDuration(t *TimePeriodType) (time.Duration, error) {
-	if t.StartTime != nil || t.EndTime == nil {
+	if t.EndTime == nil {
 		return 0, errors.New("invalid data format")
+	}
+
+	if t.StartTime != nil {
+		if err := checkTimeReached(t.StartTime); err != nil {
+			return 0, err
+		}
 	}
 
 	if t.EndTime.IsRelativeTime() {
@@ -72,19 +85,42 @@ func getTimePeriodTypeDuration(t *TimePeriodType) (time.Duration, error) {
 	return duration, nil
 }
 
-// when startTime is empty and endTime is an absolute time,
+// returns an error if the time is in the future or can't be read
+//
+// Note: relative times relate to "now", see SPINE Resource Specification V1.3.0, 3.10.2.3
+func checkTimeReached(a *AbsoluteOrRelativeTimeType) error {
+	if duration, err := a.GetTimeDuration(); err == nil {
+		if duration > 0 {
+			return errors.New("the time period has not started")
+		}
+		return nil
+	}
+
+	start, err := a.GetTime()
+	if err != nil {
+		return err
+	}
+	if start.After(time.Now()) {
+		return errors.New("the time period has not started")
+	}
+
+	return nil
+}
+
+// when startTime is empty or relative and endTime is an absolute time,
 // then endTime should be returned as an relative timestamp
 func (t TimePeriodType) MarshalJSON() ([]byte, error) {
 	temp := tempTimePeriodType(t)
 
-	if duration, err := getTimePeriodTypeDuration(&t); err == nil {
+	relative := t.StartTime == nil || t.StartTime.IsRelativeTime()
+	if duration, err := getTimePeriodTypeDuration(&t); err == nil && relative {
 		temp.EndTime = NewAbsoluteOrRelativeTimeTypeFromDuration(duration)
 	}
 
 	return json.Marshal(temp)
 }
 
-// when startTime is empty and endTime is a relative time,
+// when endTime is a relative time and startTime is not a relative time in the future,
 // then endTime should be written as an absolute timestamp
 func (t *TimePeriodType) UnmarshalJSON(data []byte) error {
 	var temp tempTimePeriodType
@@ -99,8 +135,10 @@ func (t *TimePeriodType) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Return the current duration if StartTime is nil and EndTime is not
-// otherwise returns an error
+// Return the remaining duration until EndTime, 0 if it has passed
+//
+// returns an error if EndTime is nil, if StartTime is set and in the future,
+// or if one of them can't be read
 func (t *TimePeriodType) GetDuration() (time.Duration, error) {
 	return getTimePeriodTypeDuration(t)
 }
@@ -118,7 +156,6 @@ func (s *TimeType) GetTime() (time.Time, error) {
 		"15:04:05.999999999Z",
 		"15:04:05",
 		"15:04:05Z",
-		"15:04:05+07:00",
 		"15:04:05-07:00",
 	}
 
@@ -142,8 +179,7 @@ func NewDateType(t string) *DateType {
 func (d *DateType) GetTime() (time.Time, error) {
 	allowedFormats := []string{
 		"2006-01-02",
-		"2006-01-02Z",
-		"2006-01-02+07:00",
+		"2006-01-02Z07:00",
 	}
 
 	for _, format := range allowedFormats {
@@ -173,11 +209,12 @@ func (d *DateTimeType) GetTime() (time.Time, error) {
 		"2006-01-02T15:04:05.999999999Z",
 		"2006-01-02T15:04:05",
 		"2006-01-02T15:04:05Z",
+		"2006-01-02T15:04:05Z07:00", // also accepts fractions
 	}
 
 	for _, format := range allowedFormats {
 		if value, err := time.ParseInLocation(format, string(*d), time.UTC); err == nil {
-			return value, nil
+			return value.UTC(), nil
 		}
 	}
 
@@ -277,6 +314,27 @@ func getTimeDurationFromString(s string) (time.Duration, error) {
 	p, err := period.Parse(string(s))
 	if err != nil {
 		return 0, err
+	}
+
+	// the conversion does not report values time.Duration can't hold
+	var seconds float64
+	for _, field := range []struct {
+		value  interface{ Float64() (float64, bool) }
+		factor float64
+	}{
+		{p.YearsDecimal(), 365.2425 * 86400},
+		{p.MonthsDecimal(), 365.2425 / 12 * 86400},
+		{p.WeeksDecimal(), 7 * 86400},
+		{p.DaysDecimal(), 86400},
+		{p.HoursDecimal(), 3600},
+		{p.MinutesDecimal(), 60},
+		{p.SecondsDecimal(), 1},
+	} {
+		value, _ := field.value.Float64()
+		seconds += math.Abs(value) * field.factor
+	}
+	if seconds >= time.Duration(math.MaxInt64).Seconds() {
+		return 0, errors.New("duration out of range")
 	}
 
 	return p.DurationApprox(), nil

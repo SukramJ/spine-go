@@ -173,6 +173,10 @@ type Updater interface {
 func UpdateList[T any](remoteWrite bool, existingData []T, newData []T, filterPartial, filterDelete *FilterType, cmdFunction *FunctionType) ([]T, bool) {
 	success := true
 
+	// The steps below change entries in place. Work on a copy, so that a refused
+	// or not persisted update leaves the stored entries as they are.
+	existingData = slices.Clone(existingData)
+
 	// STEP 1: Apply delete filters (Selective deletion)
 	// Process delete operations first to remove entries or fields before merging.
 	// This ensures deletions take precedence over updates in the operation sequence.
@@ -195,6 +199,10 @@ func UpdateList[T any](remoteWrite bool, existingData []T, newData []T, filterPa
 			// Only use selector-based copying if there are actual selectors
 			// If there are no selectors, fall through to normal identifier-based merge
 			if filterData.Selector != nil {
+				// a list without entries has nothing to copy
+				if len(newData) == 0 {
+					return existingData, success
+				}
 				newData, noErrors := copyToSelectedData(remoteWrite, existingData, filterData, &newData[0])
 				if !noErrors {
 					success = false
@@ -946,7 +954,8 @@ func copyToAllData[T any](remoteWrite bool, existingData []T, newData *T) ([]T, 
 // # Write Permission Enforcement
 //
 // When remoteWrite is true, deletion operations respect "writecheck"
-// tagged field permissions. Unauthorized deletions are skipped.
+// tagged field permissions. Unauthorized deletions are skipped. A deletion of
+// "key" or "writecheck" tagged fields is refused as a whole.
 //
 // # Parameters
 //
@@ -963,6 +972,10 @@ func deleteFilteredData[T any](remoteWrite bool, existingData []T, filterData *F
 
 	if filterData.Elements == nil && filterData.Selector == nil {
 		return existingData, true
+	}
+
+	if remoteWrite && filterData.Elements != nil && namesProtectedField[T](filterData.Elements) {
+		return existingData, false
 	}
 
 	var result []T
@@ -1000,6 +1013,18 @@ func deleteFilteredData[T any](remoteWrite bool, existingData []T, filterData *F
 	}
 
 	return result, success
+}
+
+// namesProtectedField reports whether an element structure names a field of T
+// that identifies an entry or tells whether it may be written. Without them an
+// entry can't be addressed or written any more.
+func namesProtectedField[T any](elements any) bool {
+	item := *new(T)
+	protected := append(fieldNamesWithEEBusTag(EEBusTagKey, item), fieldNamesWithEEBusTag(EEBusTagWriteCheck, item)...)
+
+	return slices.ContainsFunc(nonNilElementNames(elements), func(name string) bool {
+		return slices.Contains(protected, name)
+	})
 }
 
 // isFieldValueNil checks if a field contains a nil value using type-safe reflection.

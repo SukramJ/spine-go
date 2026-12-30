@@ -93,7 +93,8 @@ func TestUpdateList_ItemWithNoIdentifier(t *testing.T) {
 	assert.True(t, boolV)
 	assert.Equal(t, expectedResult, result)
 
-	expectedResult = []TestUpdateData{{Id: util.Ptr(uint(1)), DataItem: util.Ptr(int(3))}, {Id: util.Ptr(uint(2)), DataItem: util.Ptr(int(3))}}
+	// the first update did not change the given data
+	expectedResult = []TestUpdateData{{Id: util.Ptr(uint(1)), DataItem: util.Ptr(int(1))}, {Id: util.Ptr(uint(2)), DataItem: util.Ptr(int(2))}}
 
 	// Act
 	result, boolV = UpdateList(true, existingData, newData, nil, nil, nil)

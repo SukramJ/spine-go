@@ -43,6 +43,9 @@ type NodeManagement struct {
 	// requests received before the sending remote device was discovered, by SKI
 	deferred    map[string][]*deferredRequest
 	deferredMux sync.Mutex
+
+	// held from checking a remote device address to storing it
+	deviceAddressMux sync.Mutex
 }
 
 func NewNodeManagement(id uint, entity api.EntityLocalInterface) *NodeManagement {

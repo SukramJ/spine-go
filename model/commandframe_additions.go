@@ -50,8 +50,13 @@ func (f *FilterData) SelectorMatch(item any) bool {
 			continue
 		}
 
-		itemValue := itemF.Elem().Interface()
-		if itemValue != value {
+		// an item without the selected field does not match
+		if itemF.Kind() != reflect.Ptr || itemF.IsNil() {
+			return false
+		}
+
+		// addresses contain slices, which can't be compared with an operator
+		if !reflect.DeepEqual(itemF.Elem().Interface(), value) {
 			return false
 		}
 	}

@@ -188,7 +188,7 @@ result, success := UpdateList(true, existing, new, nil, nil)
 ### Memory Usage
 
 - **Filtering**: Creates new slices only when entries are filtered
-- **Merging**: Modifies existing slices in place when possible
+- **Merging**: Works on a copy of the list; the given list stays unchanged
 - **Sorting**: Uses standard library's efficient sort implementation
 
 ## Security Considerations

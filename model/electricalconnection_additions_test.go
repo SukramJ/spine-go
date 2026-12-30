@@ -281,7 +281,7 @@ func TestElectricalConnectionPermittedValueSetListDataType_Update_Modify_Selecto
 	}
 
 	// Act
-	_, success := sut.UpdateList(false, false, &newData, partial, nil, nil)
+	_, success := sut.UpdateList(false, true, &newData, partial, nil, nil)
 	assert.True(t, success)
 
 	data := sut.ElectricalConnectionPermittedValueSetData

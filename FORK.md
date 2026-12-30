@@ -23,6 +23,17 @@ and these of our own:
 | --- | --- |
 | a detailed discovery entry without address, type or role is ignored | it panicked (`unmarshalFeature`); over SHIP that closes the connection |
 | subscriptions and bindings are changed under a lock | two concurrent requests, one of each side, overwrote each other: an acknowledged entry was lost |
+| a write without `msgCounter` is refused, `ApproveOrDenyWrite` ignores a message without one | the approval of such a write panicked on a goroutine nobody recovers; there is no result, as it could not refer to the write |
+| approvals are counted per write, also when several of one device wait; a timeout and a disconnect forget them | the first approval of a write dropped the counts of the others, which then timed out |
+| `UpdateList` leaves the given list unchanged, also with `persist` false | a refused write had already changed the stored entries |
+| a remote delete filter can't name a `key` or `writecheck` field; the write is refused | the entry could not be addressed or written any more |
+| a selector does not match an entry without the selected field; addresses are compared by content; a selector with an empty list changes nothing | all three panicked |
+| times with an offset (`+01:00`) are read, for `DateType` and `TimeType` as well | they were an error, or the offset was dropped; the specification asks for UTC, a reader can be tolerant |
+| `TimePeriodType.GetDuration` accepts a `startTime` that is not in the future; a relative `endTime` beside it is kept as a point in time | the period could not be read, and its remaining time did not run. A period that starts later is still an error |
+| a duration beyond `time.Duration` is an error | it was read as some other duration |
+| entity 0 and its NodeManagement feature stay known whatever a discovery message lists; `UseCases` returns nil without them | `UseCases` panicked |
+| a discovery reply is refused if its device address is the local one, belongs to another connected device, or differs from the one the device gave before | bindings, subscriptions and notifications name a device by its address only |
+| a device can add and remove only its own bindings and subscriptions; others are answered with error 1 | the requesting device was not compared with the addresses |
 | the content of a `reply` is not answered with an error result | only the transmission of a reply is acknowledged (SPINE protocol specification V1.3.0, 5.2.4) |
 
 Tags: `v0.8.0-sukramj.N`. The module path stays `github.com/enbility/spine-go`;
