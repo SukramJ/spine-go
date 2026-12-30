@@ -25,9 +25,8 @@ type FeatureLocal struct {
 
 	writeTimeout           time.Duration
 	writeApprovalCallbacks []api.WriteApprovalCallbackFunc
-	muxWriteReceived       sync.Mutex
-	writeApprovalReceived  map[string]map[model.MsgCounterType]int
-	pendingWriteApprovals  map[string]map[model.MsgCounterType]*time.Timer
+	writeApprovalReceived  map[string]map[model.MsgCounterType]int         // guarded by muxResponseCB
+	pendingWriteApprovals  map[string]map[model.MsgCounterType]*time.Timer // guarded by muxResponseCB
 
 	mux sync.Mutex
 }
@@ -195,21 +194,32 @@ func (r *FeatureLocal) addPendingApproval(msg *api.Message) {
 
 	ski := msg.DeviceRemote.Ski()
 
-	newTimer := time.AfterFunc(r.writeTimeout, func() {
+	r.muxResponseCB.Lock()
+	defer r.muxResponseCB.Unlock()
+
+	var newTimer *time.Timer
+	newTimer = time.AfterFunc(r.writeTimeout, func() {
 		r.muxResponseCB.Lock()
-		delete(r.pendingWriteApprovals[ski], *msg.RequestHeader.MsgCounter)
+		pending := r.pendingWriteApprovals[ski][*msg.RequestHeader.MsgCounter] == newTimer
+		if pending {
+			delete(r.pendingWriteApprovals[ski], *msg.RequestHeader.MsgCounter)
+			delete(r.writeApprovalReceived[ski], *msg.RequestHeader.MsgCounter)
+		}
 		r.muxResponseCB.Unlock()
+
+		// the write was answered or its device disconnected in the meantime
+		if !pending {
+			return
+		}
 
 		err := model.NewErrorTypeFromString("write not approved in time by application")
 		_ = msg.FeatureRemote.Device().Sender().ResultError(msg.RequestHeader, r.Address(), err)
 	})
 
-	r.muxResponseCB.Lock()
 	if _, ok := r.pendingWriteApprovals[ski]; !ok {
 		r.pendingWriteApprovals[ski] = make(map[model.MsgCounterType]*time.Timer)
 	}
 	r.pendingWriteApprovals[ski][*msg.RequestHeader.MsgCounter] = newTimer
-	r.muxResponseCB.Unlock()
 }
 
 func (r *FeatureLocal) ApproveOrDenyWrite(msg *api.Message, err model.ErrorType) {
@@ -224,9 +234,10 @@ func (r *FeatureLocal) ApproveOrDenyWrite(msg *api.Message, err model.ErrorType)
 	ski := msg.DeviceRemote.Ski()
 
 	r.muxResponseCB.Lock()
+	defer r.muxResponseCB.Unlock()
+
 	timer, ok := r.pendingWriteApprovals[ski][*msg.RequestHeader.MsgCounter]
 	count := len(r.writeApprovalCallbacks)
-	r.muxResponseCB.Unlock()
 
 	// if there is no timer running, we are too late and error has already been sent
 	if !ok || timer == nil {
@@ -234,16 +245,12 @@ func (r *FeatureLocal) ApproveOrDenyWrite(msg *api.Message, err model.ErrorType)
 	}
 
 	// do we have enough approvals?
-	r.muxWriteReceived.Lock()
-	defer r.muxWriteReceived.Unlock()
 	if count > 1 && err.ErrorNumber == 0 {
-		amount, ok := r.writeApprovalReceived[ski][*msg.RequestHeader.MsgCounter]
-		if ok {
-			r.writeApprovalReceived[ski][*msg.RequestHeader.MsgCounter] = amount + 1
-		} else {
+		// other writes of the same device may be waiting too
+		if r.writeApprovalReceived[ski] == nil {
 			r.writeApprovalReceived[ski] = make(map[model.MsgCounterType]int)
-			r.writeApprovalReceived[ski][*msg.RequestHeader.MsgCounter] = 1
 		}
+		r.writeApprovalReceived[ski][*msg.RequestHeader.MsgCounter]++
 		// do we have enough approve messages, if not exit
 		if r.writeApprovalReceived[ski][*msg.RequestHeader.MsgCounter] < count {
 			return
@@ -253,9 +260,6 @@ func (r *FeatureLocal) ApproveOrDenyWrite(msg *api.Message, err model.ErrorType)
 	timer.Stop()
 
 	delete(r.writeApprovalReceived[ski], *msg.RequestHeader.MsgCounter)
-
-	r.muxResponseCB.Lock()
-	defer r.muxResponseCB.Unlock()
 	delete(r.pendingWriteApprovals[ski], *msg.RequestHeader.MsgCounter)
 
 	if err.ErrorNumber == 0 {
