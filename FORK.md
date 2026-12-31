@@ -38,6 +38,7 @@ and these of our own:
 | a write is stored and answered after the lock on the waiting writes is released; a verdict counts only for the message it was given for | a connection that ended while the answer was sent locked the feature for good; a late verdict counted for a later write with the same `msgCounter` |
 | a write with the `msgCounter` of one of the same device that still waits for its verdict is ignored, without a result | approvals of both were counted together, so it was stored without a verdict. SPINE (5.2.3.1) asks senders not to reuse a counter that waits for its response; a result would be taken for the one of the first write. Once that is answered, the counter can be used again |
 | no lock is held while the handlers of an event run | a connection that ended while the requests after a discovery were sent stopped the events of all devices |
+| the operations, description and response delay of a feature are read and changed under a lock, and a map of operations is not changed after it was given out; a supported function without a name is skipped | a repeated discovery filled the map while other goroutines read it, which ends the process |
 
 Tags: `v0.8.0-sukramj.N`. The module path stays `github.com/enbility/spine-go`;
 consumers use a `replace` directive. License: MIT, unchanged (see LICENSE).

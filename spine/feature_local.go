@@ -3,6 +3,7 @@ package spine
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"sync"
@@ -76,6 +77,20 @@ func (r *FeatureLocal) AddFunctionType(function model.FunctionType, read, write 
 		return
 	}
 
+	r.addOperations(function, read, write)
+
+	if r.role == model.RoleTypeServer &&
+		r.ftype == model.FeatureTypeTypeDeviceDiagnosis &&
+		function == model.FunctionTypeDeviceDiagnosisHeartbeatData {
+		// Update HeartbeatManager
+		r.Entity().HeartbeatManager().SetLocalFeature(r.Entity(), r)
+	}
+}
+
+func (r *FeatureLocal) addOperations(function model.FunctionType, read, write bool) {
+	r.infoMux.Lock()
+	defer r.infoMux.Unlock()
+
 	writePartial := false
 	if existing := r.operations[function]; existing != nil {
 		read = existing.Read() || read
@@ -94,20 +109,15 @@ func (r *FeatureLocal) AddFunctionType(function model.FunctionType, read, write 
 	// combinations and then replies with more than the requested parts instead."
 	// By setting readPartial to false, we ensure all read requests return full data,
 	// which provides the safest interoperability behavior for multi-vendor scenarios.
-	r.operations[function] = NewOperations(read, false, write, writePartial)
-
-	if r.role == model.RoleTypeServer &&
-		r.ftype == model.FeatureTypeTypeDeviceDiagnosis &&
-		function == model.FunctionTypeDeviceDiagnosisHeartbeatData {
-		// Update HeartbeatManager
-		r.Entity().HeartbeatManager().SetLocalFeature(r.Entity(), r)
-	}
+	operations := maps.Clone(r.operations)
+	operations[function] = NewOperations(read, false, write, writePartial)
+	r.operations = operations
 }
 
 func (r *FeatureLocal) Functions() []model.FunctionType {
 	var fcts []model.FunctionType
 
-	for key := range r.operations {
+	for key := range r.Operations() {
 		fcts = append(fcts, key)
 	}
 
@@ -950,7 +960,7 @@ func (r *FeatureLocal) functionData(function model.FunctionType) api.FunctionDat
 
 func (r *FeatureLocal) Information() *model.NodeManagementDetailedDiscoveryFeatureInformationType {
 	var funs []model.FunctionPropertyType
-	for fun, operations := range r.operations {
+	for fun, operations := range r.Operations() {
 		var functionType = model.FunctionType(fun)
 		sf := model.FunctionPropertyType{
 			Function:           &functionType,
@@ -960,5 +970,5 @@ func (r *FeatureLocal) Information() *model.NodeManagementDetailedDiscoveryFeatu
 		funs = append(funs, sf)
 	}
 
-	return model.NewFeatureInformationForNodeManagement(r.address.Entity, r.address.Feature, &r.ftype, &r.role, r.description, funs)
+	return model.NewFeatureInformationForNodeManagement(r.address.Entity, r.address.Feature, &r.ftype, &r.role, r.Description(), funs)
 }

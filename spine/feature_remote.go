@@ -18,7 +18,7 @@ type FeatureRemote struct {
 
 	entity           api.EntityRemoteInterface
 	functionDataMap  map[model.FunctionType]api.FunctionDataInterface
-	maxResponseDelay *time.Duration
+	maxResponseDelay *time.Duration // guarded by infoMux
 
 	mux sync.Mutex
 }
@@ -77,18 +77,23 @@ func (r *FeatureRemote) UpdateData(persist bool, function model.FunctionType, da
 }
 
 func (r *FeatureRemote) SetOperations(functions []model.FunctionPropertyType) {
-	r.operations = make(map[model.FunctionType]api.OperationsInterface)
+	operations := make(map[model.FunctionType]api.OperationsInterface)
 	for _, sf := range functions {
-		if sf.PossibleOperations == nil {
+		if sf.Function == nil || sf.PossibleOperations == nil {
 			continue
 		}
-		r.operations[*sf.Function] = NewOperations(
+		operations[*sf.Function] = NewOperations(
 			sf.PossibleOperations.Read != nil,
 			sf.PossibleOperations.Read != nil && sf.PossibleOperations.Read.Partial != nil,
 			sf.PossibleOperations.Write != nil,
 			sf.PossibleOperations.Write != nil && sf.PossibleOperations.Write.Partial != nil,
 		)
 	}
+
+	r.infoMux.Lock()
+	defer r.infoMux.Unlock()
+
+	r.operations = operations
 }
 
 func (r *FeatureRemote) SetMaxResponseDelay(delay *model.MaxResponseDelayType) {
@@ -97,6 +102,9 @@ func (r *FeatureRemote) SetMaxResponseDelay(delay *model.MaxResponseDelayType) {
 	}
 	p, err := period.Parse(string(*delay))
 	if err != nil {
+		r.infoMux.Lock()
+		defer r.infoMux.Unlock()
+
 		r.maxResponseDelay = util.Ptr(p.DurationApprox())
 	} else {
 		logging.Log().Debug(err)
@@ -104,6 +112,9 @@ func (r *FeatureRemote) SetMaxResponseDelay(delay *model.MaxResponseDelayType) {
 }
 
 func (r *FeatureRemote) MaxResponseDelayDuration() time.Duration {
+	r.infoMux.RLock()
+	defer r.infoMux.RUnlock()
+
 	if r.maxResponseDelay != nil {
 		return *r.maxResponseDelay
 	}

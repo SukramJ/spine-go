@@ -2,6 +2,7 @@ package spine
 
 import (
 	"fmt"
+	"sync"
 
 	"github.com/enbility/spine-go/api"
 	"github.com/enbility/spine-go/model"
@@ -9,11 +10,14 @@ import (
 )
 
 type Feature struct {
-	address     *model.FeatureAddressType
-	ftype       model.FeatureTypeType
-	description *model.DescriptionType
-	role        model.RoleType
-	operations  map[model.FunctionType]api.OperationsInterface
+	address *model.FeatureAddressType
+	ftype   model.FeatureTypeType
+	role    model.RoleType
+
+	// a repeated discovery changes these while other goroutines read them
+	infoMux     sync.RWMutex
+	description *model.DescriptionType                         // guarded by infoMux
+	operations  map[model.FunctionType]api.OperationsInterface // guarded by infoMux, replaced and never changed
 }
 
 var _ api.FeatureInterface = (*Feature)(nil)
@@ -41,19 +45,28 @@ func (r *Feature) Role() model.RoleType {
 }
 
 func (r *Feature) Operations() map[model.FunctionType]api.OperationsInterface {
+	r.infoMux.RLock()
+	defer r.infoMux.RUnlock()
+
 	return r.operations
 }
 
 func (r *Feature) Description() *model.DescriptionType {
+	r.infoMux.RLock()
+	defer r.infoMux.RUnlock()
+
 	return r.description
 }
 
 func (r *Feature) SetDescription(d *model.DescriptionType) {
+	r.infoMux.Lock()
+	defer r.infoMux.Unlock()
+
 	r.description = d
 }
 
 func (r *Feature) SetDescriptionString(s string) {
-	r.description = util.Ptr(model.DescriptionType(s))
+	r.SetDescription(util.Ptr(model.DescriptionType(s)))
 }
 
 func (r *Feature) String() string {
