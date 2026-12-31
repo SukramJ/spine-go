@@ -40,6 +40,8 @@ and these of our own:
 | no lock is held while the handlers of an event run | a connection that ended while the requests after a discovery were sent stopped the events of all devices |
 | the operations, description and response delay of a feature are read and changed under a lock, and a map of operations is not changed after it was given out; a supported function without a name is skipped | a repeated discovery filled the map while other goroutines read it, which ends the process |
 | one remote device can have 256 entities, 1024 features, 1024 subscriptions and 1024 bindings (`spine/remote_limits.go`); further entities and features are ignored, further subscriptions and bindings are answered with error 1 | there was no limit, and everything is kept until the device disconnects |
+| a partial update of SmartEnergyManagementPs adds an unknown sequence, slot or value only below one entry, named by its key or the only one; below several it updates what they have | without a parent key it was added to each of them, so a few messages multiplied the stored data |
+| a value of a SmartEnergyManagementPs time slot without `slotNumber` is found by its type | every update added it once more |
 
 Tags: `v0.8.0-sukramj.N`. The module path stays `github.com/enbility/spine-go`;
 consumers use a `replace` directive. License: MIT, unchanged (see LICENSE).

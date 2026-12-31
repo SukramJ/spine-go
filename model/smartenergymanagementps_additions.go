@@ -102,6 +102,7 @@ func (s *SmartEnergyManagementPsDataType) applyWithSelectors(
 		}
 	}
 
+	var slots []*SmartEnergyManagementPsPowerTimeSlotType
 	for i := range result.Alternatives {
 		alt := &result.Alternatives[i]
 		if !s.altMatchesSel(alt, sel.AlternativesRelation) {
@@ -123,9 +124,12 @@ func (s *SmartEnergyManagementPsDataType) applyWithSelectors(
 				if !s.slotMatchesSel(slot, sel) {
 					continue
 				}
-				s.mergeTimeSlotFieldsWithValueSel(slot, slotPayload, sel.PowerTimeSlotValue)
+				slots = append(slots, slot)
 			}
 		}
+	}
+	for _, slot := range slots {
+		s.mergeTimeSlotFieldsWithValueSel(slot, slotPayload, sel.PowerTimeSlotValue, len(slots) == 1)
 	}
 
 	if newData.NodeScheduleInformation != nil {
@@ -243,11 +247,11 @@ func (s *SmartEnergyManagementPsDataType) findSequenceByKey(alternative *SmartEn
 	return nil
 }
 
-// findTimeSlotValueByKey finds a time slot value by composite key (slotNumber + valueType)
+// findTimeSlotValueByKey finds the value of a type in a time slot. The slot is the one
+// its slotNumber, if any, belongs to, so the type is enough.
 func (s *SmartEnergyManagementPsDataType) findTimeSlotValueByKey(timeSlot *SmartEnergyManagementPsPowerTimeSlotType,
-	slotNumber *PowerTimeSlotNumberType, valueType *PowerTimeSlotValueTypeType) *PowerTimeSlotValueDataType {
-
-	if timeSlot.ValueList == nil || slotNumber == nil || valueType == nil {
+	valueType *PowerTimeSlotValueTypeType) *PowerTimeSlotValueDataType {
+	if timeSlot.ValueList == nil || valueType == nil {
 		return nil
 	}
 
@@ -277,6 +281,11 @@ func (s *SmartEnergyManagementPsDataType) findTimeSlotByKey(sequence *SmartEnerg
 }
 
 // Merge helper functions
+//
+// A missing key means all entries of that level, an unknown key a new entry. Both
+// together would add a copy to each of them, so the helpers get told by mayAdd whether
+// one entry is meant so far: named by its key, or the only one. Otherwise they update
+// the entries that are known and ignore the others.
 
 // mergeAlternative merges a new alternative into the result using key-based matching
 func (s *SmartEnergyManagementPsDataType) mergeAlternative(result *SmartEnergyManagementPsDataType, newAlternative *SmartEnergyManagementPsAlternativesType) {
@@ -293,12 +302,12 @@ func (s *SmartEnergyManagementPsDataType) mergeAlternative(result *SmartEnergyMa
 			// For positional-style updates with missing keys, only update first alternative
 			// to maintain backward compatibility
 			if len(result.Alternatives) > 0 {
-				s.mergeAlternativeFields(&result.Alternatives[0], newAlternative)
+				s.mergeAlternativeFields(&result.Alternatives[0], newAlternative, true)
 			}
 		} else {
 			// Apply update to ALL alternatives (true "update all" semantics)
 			for i := range result.Alternatives {
-				s.mergeAlternativeFields(&result.Alternatives[i], newAlternative)
+				s.mergeAlternativeFields(&result.Alternatives[i], newAlternative, len(result.Alternatives) == 1)
 			}
 		}
 		return
@@ -313,11 +322,11 @@ func (s *SmartEnergyManagementPsDataType) mergeAlternative(result *SmartEnergyMa
 	}
 
 	// Merge fields from new alternative to target
-	s.mergeAlternativeFields(targetAlternative, newAlternative)
+	s.mergeAlternativeFields(targetAlternative, newAlternative, true)
 }
 
 // mergeAlternativeFields merges fields from newAlternative to target
-func (s *SmartEnergyManagementPsDataType) mergeAlternativeFields(target, newAlternative *SmartEnergyManagementPsAlternativesType) {
+func (s *SmartEnergyManagementPsDataType) mergeAlternativeFields(target, newAlternative *SmartEnergyManagementPsAlternativesType, mayAdd bool) {
 	// Handle positional vs key-based sequence merging
 	if s.looksLikePositionalUpdate(newAlternative) {
 		// Positional-style update: only process sequences with content at valid positions
@@ -326,7 +335,7 @@ func (s *SmartEnergyManagementPsDataType) mergeAlternativeFields(target, newAlte
 				// Strict positional matching: only update if position exists
 				if i < len(target.PowerSequence) {
 					// Use existing sequence at this position
-					s.mergeSequenceFields(&target.PowerSequence[i], &newSequence)
+					s.mergeSequenceFields(&target.PowerSequence[i], &newSequence, mayAdd)
 				}
 				// If position doesn't exist, ignore this sequence (don't fall back to key-based)
 			}
@@ -334,13 +343,13 @@ func (s *SmartEnergyManagementPsDataType) mergeAlternativeFields(target, newAlte
 	} else {
 		// Semantic update: use key-based matching for all sequences
 		for _, newSequence := range newAlternative.PowerSequence {
-			s.mergePowerSequence(target, &newSequence)
+			s.mergePowerSequence(target, &newSequence, mayAdd)
 		}
 	}
 }
 
 // mergePowerSequence merges a power sequence using key-based matching
-func (s *SmartEnergyManagementPsDataType) mergePowerSequence(alternative *SmartEnergyManagementPsAlternativesType, newSequence *SmartEnergyManagementPsPowerSequenceType) {
+func (s *SmartEnergyManagementPsDataType) mergePowerSequence(alternative *SmartEnergyManagementPsAlternativesType, newSequence *SmartEnergyManagementPsPowerSequenceType, mayAdd bool) {
 	// Get sequenceId for key-based matching
 	var sequenceId *PowerSequenceIdType
 	if newSequence.Description != nil {
@@ -353,7 +362,7 @@ func (s *SmartEnergyManagementPsDataType) mergePowerSequence(alternative *SmartE
 		if s.hasSequenceContent(newSequence) {
 			// Apply update to ALL sequences in this alternative (true "update all" semantics)
 			for i := range alternative.PowerSequence {
-				s.mergeSequenceFields(&alternative.PowerSequence[i], newSequence)
+				s.mergeSequenceFields(&alternative.PowerSequence[i], newSequence, mayAdd && len(alternative.PowerSequence) == 1)
 			}
 		}
 		// If no meaningful content, ignore this sequence (positional placeholder)
@@ -364,19 +373,21 @@ func (s *SmartEnergyManagementPsDataType) mergePowerSequence(alternative *SmartE
 	targetSequence := s.findSequenceByKey(alternative, sequenceId)
 	if targetSequence == nil {
 		// unknown key: the server announces a new sequence, add it
-		alternative.PowerSequence = appendCopy(alternative.PowerSequence, newSequence)
+		if mayAdd {
+			alternative.PowerSequence = appendCopy(alternative.PowerSequence, newSequence)
+		}
 		return
 	}
 
 	// Merge fields from new sequence to target
-	s.mergeSequenceFields(targetSequence, newSequence)
+	s.mergeSequenceFields(targetSequence, newSequence, mayAdd)
 }
 
 // mergeSequenceFields merges fields from newSequence to target
-func (s *SmartEnergyManagementPsDataType) mergeSequenceFields(target, newSequence *SmartEnergyManagementPsPowerSequenceType) {
+func (s *SmartEnergyManagementPsDataType) mergeSequenceFields(target, newSequence *SmartEnergyManagementPsPowerSequenceType, mayAdd bool) {
 	s.mergeSequenceTopLevelFields(target, newSequence)
 	for _, newTimeSlot := range newSequence.PowerTimeSlot {
-		s.mergePowerTimeSlot(target, &newTimeSlot)
+		s.mergePowerTimeSlot(target, &newTimeSlot, mayAdd)
 	}
 }
 
@@ -459,7 +470,7 @@ func (s *SmartEnergyManagementPsDataType) mergeScheduleFields(target, newSchedul
 }
 
 // mergePowerTimeSlot merges a power time slot using composite key matching
-func (s *SmartEnergyManagementPsDataType) mergePowerTimeSlot(sequence *SmartEnergyManagementPsPowerSequenceType, newTimeSlot *SmartEnergyManagementPsPowerTimeSlotType) {
+func (s *SmartEnergyManagementPsDataType) mergePowerTimeSlot(sequence *SmartEnergyManagementPsPowerSequenceType, newTimeSlot *SmartEnergyManagementPsPowerTimeSlotType, mayAdd bool) {
 	// Get slotNumber for key-based matching
 	var slotNumber *PowerTimeSlotNumberType
 	if newTimeSlot.Schedule != nil {
@@ -470,7 +481,7 @@ func (s *SmartEnergyManagementPsDataType) mergePowerTimeSlot(sequence *SmartEner
 	if slotNumber == nil {
 		// Apply update to ALL time slots in this sequence
 		for i := range sequence.PowerTimeSlot {
-			s.mergeTimeSlotFields(&sequence.PowerTimeSlot[i], newTimeSlot)
+			s.mergeTimeSlotFields(&sequence.PowerTimeSlot[i], newTimeSlot, mayAdd && len(sequence.PowerTimeSlot) == 1)
 		}
 		return
 	}
@@ -479,17 +490,19 @@ func (s *SmartEnergyManagementPsDataType) mergePowerTimeSlot(sequence *SmartEner
 	targetTimeSlot := s.findTimeSlotByKey(sequence, slotNumber)
 	if targetTimeSlot == nil {
 		// unknown key: the server announces a new time slot, add it
-		sequence.PowerTimeSlot = appendCopy(sequence.PowerTimeSlot, newTimeSlot)
+		if mayAdd {
+			sequence.PowerTimeSlot = appendCopy(sequence.PowerTimeSlot, newTimeSlot)
+		}
 		return
 	}
 
 	// Merge fields from new time slot to target
-	s.mergeTimeSlotFields(targetTimeSlot, newTimeSlot)
+	s.mergeTimeSlotFields(targetTimeSlot, newTimeSlot, mayAdd)
 }
 
 // mergeTimeSlotFields merges fields from newTimeSlot to target.
-func (s *SmartEnergyManagementPsDataType) mergeTimeSlotFields(target, newTimeSlot *SmartEnergyManagementPsPowerTimeSlotType) {
-	s.mergeTimeSlotFieldsWithValueSel(target, newTimeSlot, nil)
+func (s *SmartEnergyManagementPsDataType) mergeTimeSlotFields(target, newTimeSlot *SmartEnergyManagementPsPowerTimeSlotType, mayAdd bool) {
+	s.mergeTimeSlotFieldsWithValueSel(target, newTimeSlot, nil, mayAdd)
 }
 
 // mergeTimeSlotFieldsWithValueSel merges slot fields; when valueSel is set,
@@ -497,6 +510,7 @@ func (s *SmartEnergyManagementPsDataType) mergeTimeSlotFields(target, newTimeSlo
 func (s *SmartEnergyManagementPsDataType) mergeTimeSlotFieldsWithValueSel(
 	target, newTimeSlot *SmartEnergyManagementPsPowerTimeSlotType,
 	valueSel *PowerTimeSlotValueListDataSelectorsType,
+	mayAdd bool,
 ) {
 	if newTimeSlot.Schedule != nil {
 		if target.Schedule == nil {
@@ -526,7 +540,7 @@ func (s *SmartEnergyManagementPsDataType) mergeTimeSlotFieldsWithValueSel(
 				}
 			}
 		} else {
-			s.mergeTimeSlotValue(target, nv)
+			s.mergeTimeSlotValue(target, nv, mayAdd)
 		}
 	}
 }
@@ -577,15 +591,9 @@ func (s *SmartEnergyManagementPsDataType) mergeSlotScheduleConstraintsFields(tar
 	}
 }
 
-// mergeTimeSlotValue merges a time slot value using composite key matching (valueType)
-func (s *SmartEnergyManagementPsDataType) mergeTimeSlotValue(timeSlot *SmartEnergyManagementPsPowerTimeSlotType, newValue *PowerTimeSlotValueDataType) {
-	// Get slotNumber from timeSlot and valueType for composite key matching
-	var slotNumber *PowerTimeSlotNumberType
-	if timeSlot.Schedule != nil {
-		slotNumber = timeSlot.Schedule.SlotNumber
-	}
-
-	var valueType *PowerTimeSlotValueTypeType = newValue.ValueType
+// mergeTimeSlotValue merges a value into its time slot, where valueType is the key
+func (s *SmartEnergyManagementPsDataType) mergeTimeSlotValue(timeSlot *SmartEnergyManagementPsPowerTimeSlotType, newValue *PowerTimeSlotValueDataType, mayAdd bool) {
+	valueType := newValue.ValueType
 
 	// Handle missing keys - apply "update all" semantics per SPINE spec
 	if valueType == nil {
@@ -596,11 +604,13 @@ func (s *SmartEnergyManagementPsDataType) mergeTimeSlotValue(timeSlot *SmartEner
 		return
 	}
 
-	// Composite key matching: find target value by valueType
-	targetValue := s.findTimeSlotValueByKey(timeSlot, slotNumber, valueType)
+	// Key-based matching: find target value by valueType
+	targetValue := s.findTimeSlotValueByKey(timeSlot, valueType)
 	if targetValue == nil {
 		// unknown key: the server announces a new value, add it
-		timeSlot.ValueList.Value = appendCopy(timeSlot.ValueList.Value, newValue)
+		if mayAdd {
+			timeSlot.ValueList.Value = appendCopy(timeSlot.ValueList.Value, newValue)
+		}
 		return
 	}
 
@@ -762,9 +772,10 @@ func (s *SmartEnergyManagementPsDataType) validateRemoteWritePayload(newData *Sm
 	return true
 }
 
-// payloadAddsEntry returns true when merging the payload would create an alternative,
-// sequence or time slot that does not exist locally. It mirrors the key matching of the
-// merge helpers: a missing key updates all entries of that level and never creates one.
+// payloadAddsEntry returns true when the payload names an alternative, sequence or time
+// slot that does not exist locally, in any of the entries it is meant for. It mirrors the
+// key matching of the merge helpers, but a write naming an unknown entry is refused also
+// where they would ignore it.
 // Values need no check, a payload carrying a valueList is rejected as server Out only.
 func (s *SmartEnergyManagementPsDataType) payloadAddsEntry(newData *SmartEnergyManagementPsDataType) bool {
 	for i := range newData.Alternatives {
