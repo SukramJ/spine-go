@@ -1,6 +1,7 @@
 package spine
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"sync"
@@ -59,6 +60,10 @@ func (c *SubscriptionManager) AddSubscription(remoteDevice api.DeviceRemoteInter
 		if err := c.checkRoleAndType(remoteFeature, remoteRole, *serverFeatureType); err != nil {
 			return err
 		}
+	}
+
+	if len(c.SubscriptionsForRemoteDevice(remoteDevice)) >= maxRemoteSubscriptions {
+		return errors.New("the device has too many subscriptions")
 	}
 
 	subscriptionEntry := model.SubscriptionManagementEntryDataType{

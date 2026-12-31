@@ -230,6 +230,11 @@ func (d *DeviceRemote) AddEntityAndFeatures(
 			if ei.Description.EntityType == nil {
 				continue
 			}
+			// neither can one too many
+			if len(d.Entities()) >= maxRemoteEntities {
+				logging.Log().Debugf("entity %v ignored, the device already has %d", entityAddress, maxRemoteEntities)
+				continue
+			}
 			entity = d.addNewEntity(*ei.Description.EntityType, entityAddress)
 			rEntites = append(rEntites, entity)
 		}
@@ -253,12 +258,17 @@ func (d *DeviceRemote) AddEntityAndFeatures(
 		// otherwise their cached data is lost and no event tells the use cases to re-read it
 		existing := entity.Features()
 		entity.RemoveAllFeatures()
+		free := maxRemoteFeatures - d.featureCount()
 
 		for _, fi := range data.FeatureInformation {
 			if fi.Description == nil || fi.Description.FeatureAddress == nil {
 				continue
 			}
 			if reflect.DeepEqual(fi.Description.FeatureAddress.Entity, entityAddress) {
+				if free <= 0 {
+					logging.Log().Debugf("features of entity %v ignored, the device already has %d", entityAddress, maxRemoteFeatures)
+					break
+				}
 				if f, ok := unmarshalFeature(entity, fi); ok {
 					if old := matchingFeature(existing, f); old != nil {
 						old.SetDescription(fi.Description.Description)
@@ -267,6 +277,7 @@ func (d *DeviceRemote) AddEntityAndFeatures(
 						f = old
 					}
 					entity.AddFeature(f)
+					free--
 				}
 			}
 		}
@@ -277,6 +288,15 @@ func (d *DeviceRemote) AddEntityAndFeatures(
 	}
 
 	return rEntites, nil
+}
+
+// the number of features of all entities
+func (d *DeviceRemote) featureCount() int {
+	count := 0
+	for _, entity := range d.Entities() {
+		count += len(entity.Features())
+	}
+	return count
 }
 
 // NodeManagement carries the communication with the device, so it stays known

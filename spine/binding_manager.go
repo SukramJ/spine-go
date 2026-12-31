@@ -78,6 +78,10 @@ func (c *BindingManager) AddBinding(remoteDevice api.DeviceRemoteInterface, data
 		}
 	}
 
+	if len(c.BindingsForRemoteDevice(remoteDevice)) >= maxRemoteBindings {
+		return errors.New("the device has too many bindings")
+	}
+
 	bindingEntry := model.BindingManagementEntryDataType{
 		ClientAddress: data.ClientAddress,
 		ServerAddress: data.ServerAddress,

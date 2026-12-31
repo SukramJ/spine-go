@@ -39,6 +39,7 @@ and these of our own:
 | a write with the `msgCounter` of one of the same device that still waits for its verdict is ignored, without a result | approvals of both were counted together, so it was stored without a verdict. SPINE (5.2.3.1) asks senders not to reuse a counter that waits for its response; a result would be taken for the one of the first write. Once that is answered, the counter can be used again |
 | no lock is held while the handlers of an event run | a connection that ended while the requests after a discovery were sent stopped the events of all devices |
 | the operations, description and response delay of a feature are read and changed under a lock, and a map of operations is not changed after it was given out; a supported function without a name is skipped | a repeated discovery filled the map while other goroutines read it, which ends the process |
+| one remote device can have 256 entities, 1024 features, 1024 subscriptions and 1024 bindings (`spine/remote_limits.go`); further entities and features are ignored, further subscriptions and bindings are answered with error 1 | there was no limit, and everything is kept until the device disconnects |
 
 Tags: `v0.8.0-sukramj.N`. The module path stays `github.com/enbility/spine-go`;
 consumers use a `replace` directive. License: MIT, unchanged (see LICENSE).
