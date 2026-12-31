@@ -37,6 +37,7 @@ and these of our own:
 | the content of a `reply` is not answered with an error result | only the transmission of a reply is acknowledged (SPINE protocol specification V1.3.0, 5.2.4) |
 | a write is stored and answered after the lock on the waiting writes is released; a verdict counts only for the message it was given for | a connection that ended while the answer was sent locked the feature for good; a late verdict counted for a later write with the same `msgCounter` |
 | a write with the `msgCounter` of one of the same device that still waits for its verdict is ignored, without a result | approvals of both were counted together, so it was stored without a verdict. SPINE (5.2.3.1) asks senders not to reuse a counter that waits for its response; a result would be taken for the one of the first write. Once that is answered, the counter can be used again |
+| no lock is held while the handlers of an event run | a connection that ended while the requests after a discovery were sent stopped the events of all devices |
 
 Tags: `v0.8.0-sukramj.N`. The module path stays `github.com/enbility/spine-go`;
 consumers use a `replace` directive. License: MIT, unchanged (see LICENSE).

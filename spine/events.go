@@ -22,8 +22,7 @@ type eventHandlerItem struct {
 }
 
 type events struct {
-	mu       sync.Mutex
-	muHandle sync.Mutex
+	mu sync.Mutex
 
 	handlers []eventHandlerItem // event handling outside of the core stack
 }
@@ -86,8 +85,10 @@ func (r *events) Publish(payload api.EventPayload) {
 	copy(handler, r.handlers)
 	r.mu.Unlock()
 
-	// Use different locks, so unpublish is possible in the event handlers
-	r.muHandle.Lock()
+	// No lock is held while the handlers run: they may subscribe, unsubscribe and
+	// publish, and a message they send may end in the event that its device is gone.
+	// So events published at the same time are handled at the same time.
+	//
 	// process subscribers by level
 	handlerLevels := []api.EventHandlerLevel{
 		api.EventHandlerLevelCore,
@@ -109,5 +110,4 @@ func (r *events) Publish(payload api.EventPayload) {
 			}
 		}
 	}
-	r.muHandle.Unlock()
 }
