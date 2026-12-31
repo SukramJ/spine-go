@@ -81,10 +81,11 @@ func (g *guard) raw(counter, class, from, to, cmd string) {
 	require.NoError(g.t, err, "the message is readable")
 }
 
-// result is the error number of the answer to a message, -1 without one.
-func (g *guard) result(counter int) int {
+// answers are the error numbers of all results for a message.
+func (g *guard) answers(counter int) []int {
 	g.w.mux.Lock()
 	defer g.w.mux.Unlock()
+	var res []int
 	for _, m := range g.w.sentMessages {
 		var d model.Datagram
 		if json.Unmarshal(m, &d) != nil {
@@ -92,8 +93,16 @@ func (g *guard) result(counter int) int {
 		}
 		ref := d.Datagram.Header.MsgCounterReference
 		if ref != nil && int(*ref) == counter && d.Datagram.Payload.Cmd[0].ResultData != nil {
-			return int(*d.Datagram.Payload.Cmd[0].ResultData.ErrorNumber)
+			res = append(res, int(*d.Datagram.Payload.Cmd[0].ResultData.ErrorNumber))
 		}
+	}
+	return res
+}
+
+// result is the error number of the first answer to a message, -1 without one.
+func (g *guard) result(counter int) int {
+	if res := g.answers(counter); len(res) > 0 {
+		return res[0]
 	}
 	return -1
 }

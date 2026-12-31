@@ -1,6 +1,7 @@
 package spine
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -84,4 +85,68 @@ func TestApproveOrDenyWrite_WhileCachesAreCleaned(t *testing.T) {
 		limits.ApproveOrDenyWrite(msg, model.ErrorType{})
 		<-done
 	}
+}
+
+// A write with the msgCounter of one that still waits is ignored: the application
+// does not get it, its values are not stored and the one that waits is answered.
+func TestApproveOrDenyWrite_CounterStillPending(t *testing.T) {
+	local, limits := limitServer(t)
+	var called atomic.Int32
+	quick := func(m *api.Message) {
+		called.Add(1)
+		limits.ApproveOrDenyWrite(m, model.ErrorType{})
+	}
+	require.NoError(t, limits.AddWriteApprovalCallback(quick))
+	require.NoError(t, limits.AddWriteApprovalCallback(quick))
+	msgs := make(chan *api.Message, 2)
+	require.NoError(t, limits.AddWriteApprovalCallback(func(m *api.Message) { msgs <- m }))
+	limits.SetWriteApprovalTimeout(time.Minute)
+	g := newGuard(t, local, "ski-a")
+	g.discover("GUARD")
+	require.Zero(t, g.result(g.bind("GUARD")))
+
+	counter := g.write(limitWrite(0, 3000))
+	require.Eventually(t, func() bool { return called.Load() == 2 }, 5*time.Second, time.Millisecond)
+	g.counter--
+	require.Equal(t, counter, g.write(limitWrite(0, 1000)))
+	// the callbacks run on goroutines of their own
+	time.Sleep(100 * time.Millisecond)
+
+	assert.Equal(t, []float64{5000, 5000}, limitValues(limits), "one approval is missing")
+	assert.Empty(t, g.answers(counter))
+	assert.Equal(t, int32(2), called.Load())
+
+	limits.ApproveOrDenyWrite(<-msgs, model.ErrorType{})
+	assert.Equal(t, []float64{3000, 5000}, limitValues(limits))
+	assert.Equal(t, []int{0}, g.answers(counter))
+	assert.Empty(t, msgs)
+
+	// the counter is free again, SPINE asks to process such a message as usual
+	g.counter--
+	g.write(limitWrite(0, 1000))
+	limits.ApproveOrDenyWrite(<-msgs, model.ErrorType{})
+	require.Eventually(t, func() bool { return limitValues(limits)[0] == 1000 }, 5*time.Second, time.Millisecond)
+}
+
+// A late verdict on a write that timed out does not count for a later one with the
+// same msgCounter.
+func TestApproveOrDenyWrite_LateVerdict(t *testing.T) {
+	limits, g, next := approvals(t, 50*time.Millisecond)
+	counter := g.write(limitWrite(0, 3000))
+	old := next()
+	require.Eventually(t, func() bool { return g.result(counter) == 1 }, 5*time.Second, 5*time.Millisecond)
+
+	limits.SetWriteApprovalTimeout(time.Minute)
+	g.counter--
+	g.write(limitWrite(0, 1000))
+	msg := next()
+	limits.ApproveOrDenyWrite(old, model.ErrorType{})
+	limits.ApproveOrDenyWrite(old, model.ErrorType{})
+	limits.ApproveOrDenyWrite(old, *model.NewErrorType(model.ErrorNumberTypeCommandRejected, "no"))
+	assert.Equal(t, []float64{5000, 5000}, limitValues(limits))
+	assert.Equal(t, []int{1}, g.answers(counter))
+
+	limits.ApproveOrDenyWrite(msg, model.ErrorType{})
+	limits.ApproveOrDenyWrite(msg, model.ErrorType{})
+	assert.Equal(t, []float64{1000, 5000}, limitValues(limits))
 }

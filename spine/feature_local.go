@@ -25,10 +25,16 @@ type FeatureLocal struct {
 
 	writeTimeout           time.Duration
 	writeApprovalCallbacks []api.WriteApprovalCallbackFunc
-	writeApprovalReceived  map[string]map[model.MsgCounterType]int         // guarded by muxResponseCB
-	pendingWriteApprovals  map[string]map[model.MsgCounterType]*time.Timer // guarded by muxResponseCB
+	pendingWriteApprovals  map[string]map[model.MsgCounterType]*pendingWrite // guarded by muxResponseCB
 
 	mux sync.Mutex
+}
+
+// a write waiting for the verdict of the application
+type pendingWrite struct {
+	message   *api.Message
+	timer     *time.Timer
+	approvals int
 }
 
 func NewFeatureLocal(id uint, entity api.EntityLocalInterface, ftype model.FeatureTypeType, role model.RoleType) *FeatureLocal {
@@ -40,8 +46,7 @@ func NewFeatureLocal(id uint, entity api.EntityLocalInterface, ftype model.Featu
 		entity:                entity,
 		functionDataMap:       make(map[model.FunctionType]api.FunctionDataCmdInterface),
 		responseMsgCallback:   make(map[model.MsgCounterType][]func(result api.ResponseMessage)),
-		writeApprovalReceived: make(map[string]map[model.MsgCounterType]int),
-		pendingWriteApprovals: make(map[string]map[model.MsgCounterType]*time.Timer),
+		pendingWriteApprovals: make(map[string]map[model.MsgCounterType]*pendingWrite),
 		writeTimeout:          defaultMaxResponseDelay,
 	}
 
@@ -184,26 +189,34 @@ func (r *FeatureLocal) processWriteApprovalCallbacks(msg *api.Message) {
 	}
 }
 
-func (r *FeatureLocal) addPendingApproval(msg *api.Message) {
+// Remember a write until the application has given its verdict.
+//
+// Returns false if a write of the same device with the same msgCounter still waits.
+// The verdicts and the result could not tell the two apart.
+func (r *FeatureLocal) addPendingApproval(msg *api.Message) bool {
 	if r.Role() != model.RoleTypeServer ||
 		msg.DeviceRemote == nil ||
 		msg.RequestHeader == nil ||
 		msg.RequestHeader.MsgCounter == nil {
-		return
+		return true
 	}
 
 	ski := msg.DeviceRemote.Ski()
+	counter := *msg.RequestHeader.MsgCounter
 
 	r.muxResponseCB.Lock()
 	defer r.muxResponseCB.Unlock()
 
-	var newTimer *time.Timer
-	newTimer = time.AfterFunc(r.writeTimeout, func() {
+	if _, ok := r.pendingWriteApprovals[ski][counter]; ok {
+		return false
+	}
+
+	entry := &pendingWrite{message: msg}
+	entry.timer = time.AfterFunc(r.writeTimeout, func() {
 		r.muxResponseCB.Lock()
-		pending := r.pendingWriteApprovals[ski][*msg.RequestHeader.MsgCounter] == newTimer
+		pending := r.pendingWriteApprovals[ski][counter] == entry
 		if pending {
-			delete(r.pendingWriteApprovals[ski], *msg.RequestHeader.MsgCounter)
-			delete(r.writeApprovalReceived[ski], *msg.RequestHeader.MsgCounter)
+			delete(r.pendingWriteApprovals[ski], counter)
 		}
 		r.muxResponseCB.Unlock()
 
@@ -217,9 +230,11 @@ func (r *FeatureLocal) addPendingApproval(msg *api.Message) {
 	})
 
 	if _, ok := r.pendingWriteApprovals[ski]; !ok {
-		r.pendingWriteApprovals[ski] = make(map[model.MsgCounterType]*time.Timer)
+		r.pendingWriteApprovals[ski] = make(map[model.MsgCounterType]*pendingWrite)
 	}
-	r.pendingWriteApprovals[ski][*msg.RequestHeader.MsgCounter] = newTimer
+	r.pendingWriteApprovals[ski][counter] = entry
+
+	return true
 }
 
 func (r *FeatureLocal) ApproveOrDenyWrite(msg *api.Message, err model.ErrorType) {
@@ -231,43 +246,49 @@ func (r *FeatureLocal) ApproveOrDenyWrite(msg *api.Message, err model.ErrorType)
 		return
 	}
 
+	// Store and send without the lock: sending may find the connection closed, and
+	// its end is then handled before the call returns, which needs the same lock.
+	write := r.decidedWrite(msg, err.ErrorNumber == 0)
+	if write == nil {
+		return
+	}
+
+	if err.ErrorNumber == 0 {
+		r.processWrite(write)
+		return
+	}
+
+	_ = write.FeatureRemote.Device().Sender().ResultError(write.RequestHeader, r.Address(), &err)
+}
+
+// Count a verdict and return the write if it is decided with it. The write is
+// forgotten then, so it is returned to one caller only.
+func (r *FeatureLocal) decidedWrite(msg *api.Message, approved bool) *api.Message {
 	ski := msg.DeviceRemote.Ski()
+	counter := *msg.RequestHeader.MsgCounter
 
 	r.muxResponseCB.Lock()
 	defer r.muxResponseCB.Unlock()
 
-	timer, ok := r.pendingWriteApprovals[ski][*msg.RequestHeader.MsgCounter]
-	count := len(r.writeApprovalCallbacks)
-
-	// if there is no timer running, we are too late and error has already been sent
-	if !ok || timer == nil {
-		return
+	// if the write does not wait any more, we are too late: it was answered or its
+	// device disconnected, and another write may have the same msgCounter by now
+	entry, ok := r.pendingWriteApprovals[ski][counter]
+	if !ok || entry.message.RequestHeader != msg.RequestHeader {
+		return nil
 	}
 
 	// do we have enough approvals?
-	if count > 1 && err.ErrorNumber == 0 {
-		// other writes of the same device may be waiting too
-		if r.writeApprovalReceived[ski] == nil {
-			r.writeApprovalReceived[ski] = make(map[model.MsgCounterType]int)
-		}
-		r.writeApprovalReceived[ski][*msg.RequestHeader.MsgCounter]++
-		// do we have enough approve messages, if not exit
-		if r.writeApprovalReceived[ski][*msg.RequestHeader.MsgCounter] < count {
-			return
+	if approved {
+		entry.approvals++
+		if entry.approvals < len(r.writeApprovalCallbacks) {
+			return nil
 		}
 	}
 
-	timer.Stop()
+	entry.timer.Stop()
+	delete(r.pendingWriteApprovals[ski], counter)
 
-	delete(r.writeApprovalReceived[ski], *msg.RequestHeader.MsgCounter)
-	delete(r.pendingWriteApprovals[ski], *msg.RequestHeader.MsgCounter)
-
-	if err.ErrorNumber == 0 {
-		r.processWrite(msg)
-		return
-	}
-
-	_ = msg.FeatureRemote.Device().Sender().ResultError(msg.RequestHeader, r.Address(), &err)
+	return entry.message
 }
 
 func (r *FeatureLocal) SetWriteApprovalTimeout(duration time.Duration) {
@@ -278,8 +299,11 @@ func (r *FeatureLocal) CleanWriteApprovalCaches(ski string) {
 	r.muxResponseCB.Lock()
 	defer r.muxResponseCB.Unlock()
 
+	for _, entry := range r.pendingWriteApprovals[ski] {
+		entry.timer.Stop()
+	}
+
 	delete(r.pendingWriteApprovals, ski)
-	delete(r.writeApprovalReceived, ski)
 }
 
 // Remove subscriptions and bindings from local cache for a remote device
@@ -716,7 +740,11 @@ func (r *FeatureLocal) HandleMessage(message *api.Message) *model.ErrorType {
 	case model.CmdClassifierTypeWrite:
 		// if there is a write permission check callback set, invoke this instead of directly allowing the write
 		if len(r.writeApprovalCallbacks) > 0 {
-			r.addPendingApproval(message)
+			if !r.addPendingApproval(message) {
+				// no result, as the device would take it for the one of the write that waits
+				logging.Log().Debugf("write ignored, another one with msgCounter %d still waits", *message.RequestHeader.MsgCounter)
+				return nil
+			}
 			r.processWriteApprovalCallbacks(message)
 		} else {
 			// this method handles ack and error results, so no need to return an error

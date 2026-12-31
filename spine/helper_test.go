@@ -28,6 +28,7 @@ const (
 
 type WriteMessageHandler struct {
 	sentMessages [][]byte
+	onWrite      func() // called for every message, before it is counted as sent
 
 	mux sync.Mutex
 }
@@ -35,6 +36,13 @@ type WriteMessageHandler struct {
 var _ shipapi.ShipConnectionDataWriterInterface = (*WriteMessageHandler)(nil)
 
 func (t *WriteMessageHandler) WriteShipMessageWithPayload(message []byte) {
+	t.mux.Lock()
+	onWrite := t.onWrite
+	t.mux.Unlock()
+	if onWrite != nil {
+		onWrite()
+	}
+
 	t.mux.Lock()
 	defer t.mux.Unlock()
 
